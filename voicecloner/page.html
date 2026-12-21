@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice Cloner</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f6f5,#141817);--card:light-dark(#fff,#1d2322);--ink:light-dark(#17211e,#e8eeec);
+--soft:light-dark(#55635e,#a2b0ab);--line:light-dark(#d5dcd9,#35403d);--main:light-dark(#0b6b57,#5fd0b3);--on:light-dark(#fff,#08241d);
+--bad:light-dark(#b3261e,#ff9d94);--rec:#c9302c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:28px 18px 60px}
+h1{font-size:26px;margin:0}h2{font-size:19px;margin:0 0 4px}
+p{margin:0 0 12px}.soft{color:var(--soft)}.bad{color:var(--bad)}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;margin-top:18px}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:end;justify-content:space-between}
+label{font-weight:600}input[type=text],textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:9px 11px}
+textarea{width:100%;min-height:110px;resize:vertical;margin:6px 0 10px}
+button{font:inherit;font-weight:600;border-radius:7px;padding:9px 17px;border:1px solid var(--line);background:transparent;color:inherit;cursor:pointer}
+button.main{background:var(--main);border-color:var(--main);color:var(--on)}button.rec{background:var(--rec);border-color:var(--rec);color:#fff}
+button:disabled{opacity:.45;cursor:default}:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+dl{display:grid;grid-template-columns:auto 1fr;gap:5px 18px;margin:0}dt{color:var(--soft)}dd{margin:0;font-weight:600}
+#prompt{font-size:23px;line-height:1.4;margin:14px 0;min-height:3.9em}
+#meter,#bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:12px 0}
+#meter i,#bar i{display:block;height:100%;width:0;background:var(--main)}
+audio{width:100%;margin-top:12px}[hidden]{display:none!important}
+</style>
+</head>
+<body><main>
+<header><div><h1>Voice Cloner</h1><span class="soft">Everything stays on this computer.</span></div>
+<div><label for="voice">Voice name</label><br><input type="text" id="voice" maxlength="40" spellcheck="false"></div></header>
+<p id="top" class="bad" role="alert"></p>
+
+<section><h2>Is it working?</h2>
+<dl><dt>Voice model</dt><dd id="s-model">Checking...</dd><dt>Graphics card</dt><dd id="s-gpu"></dd>
+<dt>Recordings</dt><dd id="s-clips"></dd><dt>Trained voice</dt><dd id="s-trained"></dd></dl></section>
+
+<section><h2>1. Record</h2>
+<div id="consent"><p>Only clone your own voice, or one whose speaker has clearly agreed.</p>
+<div class="row"><label><input type="checkbox" id="agree"> This is my voice, or I have permission</label>
+<button class="main" id="agree-go" disabled>Continue</button></div></div>
+<div id="recorder" hidden>
+<p class="soft">Read the sentence in your natural voice. Pause for a second before and after it.</p>
+<div id="bar"><i></i></div>
+<div class="row soft"><button id="prev" aria-label="Previous sentence">Back</button><span id="count"></span><button id="next" aria-label="Next sentence">Next</button></div>
+<p id="prompt"></p>
+<div class="row"><button class="main" id="rec">Start recording</button><button id="keep" class="main" hidden>Keep it</button><button id="redo" hidden>Record again</button></div>
+<div id="meter" aria-hidden="true"><i></i></div>
+<p id="rec-msg" role="status"></p><audio id="take" controls hidden></audio></div></section>
+
+<section><h2>2. Speak</h2><p class="soft">One recording is enough to try this. The first time takes longer while the model loads.</p>
+<label for="text">What should your voice say?</label>
+<textarea id="text">Hello, and welcome to my channel. This is my cloned voice.</textarea>
+<div class="row"><button class="main" id="say">Make speech</button><label id="use" hidden><input type="checkbox" id="trained" checked> Use the trained voice</label></div>
+<p id="say-msg" role="status" style="margin-top:12px"></p><audio id="speech" controls hidden></audio>
+<a id="save" hidden download>Download the audio</a></section>
+
+<section><h2>3. Train</h2><p class="soft" id="train-info"></p>
+<button class="main" id="train">Train my voice</button><p id="train-msg" role="status" style="margin-top:12px;overflow-wrap:anywhere"></p></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let state=null,at=0,samples=null,live=null,busy=false;
+const savedName=()=>{try{return localStorage.voice}catch{return null}};
+$('voice').value=savedName()||'my-voice';
+async function api(path,opt){
+  let r;try{r=await fetch(path,opt)}catch{throw Error('The local server is not running. Start it again with: .\\voice ui')}
+  const d=await r.json();if(!r.ok)throw Error(d.error);return d}
+const v=()=>'voice='+encodeURIComponent($('voice').value.trim());
+const post=(path,body)=>api(path,{method:'POST',headers:{'X-Voice':'1'},body});
+async function refresh(jump){
+  try{state=await api('/api/state?'+v());$('top').textContent=''}catch(e){state=null;$('top').textContent=e.message;return}
+  $('s-model').textContent=state.installed?'Ready':'Not installed yet: run install.py';
+  $('s-gpu').textContent=state.gpu;
+  $('s-clips').textContent=state.clips+(state.clips===1?' clip, ':' clips, ')+state.minutes+' minutes';
+  $('s-trained').textContent=state.trained?'Ready':'Not yet';
+  $('consent').hidden=state.consent;$('recorder').hidden=!state.consent;$('use').hidden=!state.trained;
+  const left=state.needed-state.clips;
+  $('train-info').textContent=left>0?`Record ${left} more to start training. All ${state.prompts.length} sentences give a better result.`:'You have enough recordings. More will improve the result.';
+  if(jump){const i=state.prompts.findIndex(p=>!p.done);at=i<0?0:i}
+  show();buttons();if(state.job.running&&!busy)watch(state.job.kind);
+  if(state.gpu==='Checking...')setTimeout(()=>refresh(),1500)}
+function buttons(){$('say').disabled=busy||!state?.installed||!state?.clips;$('train').disabled=busy||!state?.installed||state?.clips<state?.needed}
+function show(){const p=state.prompts[at],done=state.prompts.filter(x=>x.done).length;
+  $('prompt').textContent=p.text;$('count').textContent=`Sentence ${at+1} of ${state.prompts.length}${p.done?' (recorded)':''}`;
+  $('bar').firstChild.style.width=100*done/state.prompts.length+'%';
+  if(!samples)$('rec').textContent=p.done?'Replace recording':'Start recording'}
+function clear(){samples=null;$('take').hidden=$('keep').hidden=$('redo').hidden=true;$('take').pause();$('rec').hidden=false;$('rec-msg').textContent='';if(state)show()}
+function move(d){if(live||!state)return;clear();at=(at+d+state.prompts.length)%state.prompts.length;show()}
+const worklet=`registerProcessor('tap',class extends AudioWorkletProcessor{process(i){if(i[0][0])this.port.postMessage(i[0][0].slice());return true}})`;
+async function start(){
+  clear();const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  const ctx=new AudioContext({sampleRate:44100}),url=URL.createObjectURL(new Blob([worklet],{type:'text/javascript'}));
+  await ctx.audioWorklet.addModule(url);URL.revokeObjectURL(url);
+  const node=new AudioWorkletNode(ctx,'tap',{numberOfOutputs:0}),chunks=[];let shown=0;
+  node.port.onmessage=e=>{chunks.push(e.data);const m=Math.max(...e.data.map(Math.abs));shown=Math.max(m,shown*.9);$('meter').firstChild.style.width=Math.min(100,shown*100)+'%'};
+  ctx.createMediaStreamSource(stream).connect(node);live={stream,ctx,chunks};
+  $('rec').textContent='Stop';$('rec').className='rec';$('rec-msg').className='';$('rec-msg').textContent='Recording...'}
+async function stop(){
+  const {stream,ctx,chunks}=live;live=null;stream.getTracks().forEach(t=>t.stop());await ctx.close();
+  $('meter').firstChild.style.width=0;$('rec').className='main';
+  samples=new Float32Array(chunks.reduce((n,c)=>n+c.length,0));let o=0;for(const c of chunks){samples.set(c,o);o+=c.length}
+  $('take').src=URL.createObjectURL(wav(samples));$('take').hidden=false;$('rec').hidden=true;$('redo').hidden=false;
+  const {problems}=await post(`/api/clip?${v()}&n=${at}`,samples);
+  $('rec-msg').className=problems.length?'bad':'';$('rec-msg').textContent=problems.length?'Please record again: '+problems.join('; ')+'.':'Good recording. Listen to it, then keep it or record again.';
+  $('keep').hidden=problems.length>0}
+function wav(s){const b=new DataView(new ArrayBuffer(44+s.length*2)),w=(o,t)=>[...t].forEach((c,i)=>b.setUint8(o+i,c.charCodeAt()));
+  w(0,'RIFF');b.setUint32(4,36+s.length*2,true);w(8,'WAVEfmt ');b.setUint32(16,16,true);b.setUint16(20,1,true);b.setUint16(22,1,true);
+  b.setUint32(24,44100,true);b.setUint32(28,88200,true);b.setUint16(32,2,true);b.setUint16(34,16,true);w(36,'data');b.setUint32(40,s.length*2,true);
+  s.forEach((x,i)=>b.setInt16(44+i*2,Math.max(-1,Math.min(1,x))*32767,true));return new Blob([b],{type:'audio/wav'})}
+const guard=(fn,out)=>async()=>{try{await fn()}catch(e){$(out).className='bad';$(out).textContent=e.name==='NotAllowedError'?'The browser blocked the microphone. Allow it in the address bar, then try again.':e.name==='NotFoundError'?'No microphone was found.':e.message}};
+let toggling=false;
+$('rec').onclick=async()=>{if(toggling)return;toggling=true;await guard(()=>live?stop():start(),'rec-msg')();toggling=false};
+$('redo').onclick=()=>$('rec').onclick();
+$('keep').onclick=guard(async()=>{$('keep').disabled=true;try{const {problems}=await post(`/api/clip?${v()}&n=${at}&save=1`,samples);if(problems.length)throw Error(problems.join('; '))}finally{$('keep').disabled=false}
+  clear();await refresh();const n=state.prompts.length;for(let i=1;i<=n;i++)if(!state.prompts[(at+i)%n].done){at=(at+i)%n;break}show();$('rec').focus()},'rec-msg');
+$('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);
+$('agree').onchange=()=>$('agree-go').disabled=!$('agree').checked;
+$('agree-go').onclick=guard(async()=>{await post('/api/consent?'+v());await refresh(true)},'top');
+$('voice').onchange=()=>{if(live)return;try{localStorage.voice=$('voice').value.trim()}catch{}clear();$('agree').checked=false;$('agree-go').disabled=true;refresh(true)};
+async function watch(kind){busy=true;buttons();const m=$(kind==='say'?'say-msg':'train-msg');m.className='';
+  try{for(;;){const j=await api('/api/job');if(j.error)throw Error(j.error);m.textContent=j.message;
+    if(!j.running){if(j.file){const u='/api/audio?file='+encodeURIComponent(j.file);$('speech').src=u;$('speech').hidden=false;$('save').href=u;$('save').download=j.file;$('save').hidden=false}break}
+    await new Promise(r=>setTimeout(r,1000))}}
+  catch(e){m.className='bad';m.textContent=e.message}busy=false;refresh()}
+$('say').onclick=guard(async()=>{await post('/api/say?'+v(),JSON.stringify({text:$('text').value,trained:$('trained').checked}));watch('say')},'say-msg');
+$('train').onclick=guard(async()=>{await post('/api/train?'+v(),'{}');watch('train')},'train-msg');
+refresh(true);
+</script></body></html>

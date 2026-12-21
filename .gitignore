@@ -1,0 +1,9 @@
+# Private: recordings, trained voices and generated speech never go to git
+voices/
+output/
+# Downloaded by install.py
+.venv/
+models/
+vendor/
+__pycache__/
+*.pyc

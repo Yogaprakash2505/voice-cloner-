@@ -1,0 +1,17 @@
+# torch and torchaudio are installed separately by install.py (GPU or CPU build).
+transformers>=4.57,<5
+datasets>=3,<4
+# Newer pyarrow builds can be blocked by Windows Smart App Control.
+pyarrow==21.0.0
+huggingface-hub
+safetensors
+einops
+pydantic
+tqdm
+librosa
+soundfile
+argbind
+pyyaml
+tensorboardX
+sounddevice
+imageio-ffmpeg
